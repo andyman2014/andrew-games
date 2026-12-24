@@ -74,7 +74,6 @@
   <body>
     <div id="best-time" aria-live="polite"></div>
     <main id="game-display">
-      <h1>Ready.</h1>
       <p id="match-rating" hidden></p>
     </main>
     <script>
@@ -116,7 +115,7 @@
         state = "waiting";
         goTime = null;
         document.body.style.backgroundColor = "#111";
-        message.textContent = "ready.";
+        message.textContent = "En garde.";
         ratingDisplay.hidden = true;
 
         const wait = MIN_WAIT + Math.random() * (MAX_WAIT - MIN_WAIT);
