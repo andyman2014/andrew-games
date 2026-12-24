@@ -18,11 +18,11 @@
         place-items: center;
         padding: 5rem 1.25rem 2rem;
         box-sizing: border-box;
-        background: #09121d;
-        color: #f5f8fc;
-        font-family: "Bebas Neue", sans-serif;
-        letter-spacing: 0.04em;
-        transition: background-color 180ms ease;
+        background: #2b87c8;
+        color: #fff;
+        font-family: Arial, sans-serif;
+        letter-spacing: 0;
+        transition: background-color 120ms ease;
       }
 
       h1 {
@@ -33,13 +33,13 @@
         padding: 1rem;
         place-items: center;
         box-sizing: border-box;
-        border: 1px solid #35495e;
-        background: #08111b;
-        color: #f4f8fc;
+        border: 0;
+        background: transparent;
+        color: #fff;
         font-size: clamp(3rem, 10vw, 8rem);
         letter-spacing: 0.06em;
         text-align: center;
-        text-shadow: 0 0 1.5rem rgba(141, 200, 255, 0.2);
+        text-shadow: none;
       }
 
       #best-time {
@@ -47,9 +47,9 @@
         top: 1.25rem;
         right: 1.25rem;
         padding: 0.45rem 0.8rem;
-        border: 1px solid #53677d;
-        background: #101c29;
-        color: #d7e3ef;
+        border: 0;
+        background: rgba(0, 0, 0, 0.16);
+        color: #fff;
         font-size: 1.4rem;
         letter-spacing: 0.08em;
       }
@@ -57,39 +57,40 @@
       #game-display {
         width: min(90vw, 48rem);
         padding: clamp(1.5rem, 5vw, 3rem);
-        border: 2px solid #30445a;
-        background: #0d1926;
-        box-shadow: 0 0 0 0.5rem #050b12, 0 1.5rem 4rem rgba(0, 0, 0, 0.45);
+        border: 0;
+        background: rgba(0, 0, 0, 0.12);
+        box-shadow: none;
         text-align: center;
+        cursor: pointer;
+        user-select: none;
       }
 
-      #match-rating {
-        margin: 1.25rem 0 0;
-        color: #b7d879;
-        font-size: clamp(1.75rem, 5vw, 3rem);
-        letter-spacing: 0.08em;
+      #instructions {
+        margin: 1rem 0 0;
+        font-size: clamp(1rem, 2.5vw, 1.35rem);
+        line-height: 1.5;
       }
+
     </style>
   </head>
   <body>
     <div id="best-time" aria-live="polite"></div>
     <main id="game-display">
-      <p id="match-rating" hidden></p>
+      <h1>Ready</h1>
+      <p id="instructions">Click or press Space to start. When the screen turns green, click or press Space as fast as you can. If you go early, try again. Complete 5 rounds to see your average time.</p>
     </main>
     <script>
       // SETTINGS
       const MIN_WAIT = 1000;
       const MAX_WAIT = 3000;
       const ROUNDS = 5;
-      const OLYMPIC_TIME = 220;
-      const CLUB_TIME = 350;
-      const GO_COLOR = "hotpink";
-      const GO_TEXT = "GO! GO! GOOOOO!";
+      const GO_COLOR = "#4caf50";
+      const GO_TEXT = "Click!";
+      const WAIT_COLOR = "#d9534f";
       const EARLY_TEXT = "Too early!";
       const EARLY_DISPLAY_MS = 1000;
 
       const message = document.querySelector("h1");
-      const ratingDisplay = document.querySelector("#match-rating");
       const bestTimeDisplay = document.querySelector("#best-time");
       const bestTimeKey = "allezBestTime";
       const savedBestTime = localStorage.getItem(bestTimeKey);
@@ -104,7 +105,7 @@
           bestTime === null ? "Best: -- ms" : `Best: ${bestTime} ms`;
       }
 
-      let state = "waiting";
+      let state = "ready";
       let goTime = null;
       let roundTimer;
       let roundTimes = [];
@@ -114,9 +115,8 @@
       function startRound() {
         state = "waiting";
         goTime = null;
-        document.body.style.backgroundColor = "#111";
-        message.textContent = "En garde.";
-        ratingDisplay.hidden = true;
+        document.body.style.backgroundColor = WAIT_COLOR;
+        message.textContent = "Ready";
 
         const wait = MIN_WAIT + Math.random() * (MAX_WAIT - MIN_WAIT);
         roundTimer = window.setTimeout(() => {
@@ -127,11 +127,11 @@
         }, wait);
       }
 
-      document.addEventListener("keydown", (event) => {
-        if (event.code !== "Space") return;
-        event.preventDefault();
-
-        if (event.repeat) return;
+      function handleAction() {
+        if (state === "ready") {
+          startRound();
+          return;
+        }
 
         if (state === "waiting") {
           window.clearTimeout(roundTimer);
@@ -163,13 +163,6 @@
             roundTimes.reduce((total, time) => total + time, 0) / ROUNDS
           );
           message.textContent = `Average: ${averageTime} ms`;
-          ratingDisplay.textContent =
-            averageTime < OLYMPIC_TIME
-              ? "Olympic!"
-              : averageTime < CLUB_TIME
-                ? "Club fencer"
-                : "Keep training";
-          ratingDisplay.hidden = false;
         } else {
           state = "result";
           message.textContent = `${reactionTime} ms`;
@@ -180,9 +173,17 @@
           localStorage.setItem(bestTimeKey, String(bestTime));
           updateBestTimeDisplay();
         }
+      }
+
+      document.addEventListener("keydown", (event) => {
+        if (event.code !== "Space") return;
+        event.preventDefault();
+        if (!event.repeat) handleAction();
       });
 
-      startRound();
+      document.querySelector("#game-display").addEventListener("click", handleAction);
+
+      message.textContent = "Ready";
     </script>
   </body>
 </html>
