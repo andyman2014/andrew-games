@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Target Practice</title>
+    <style>
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        display: flex;
+        flex-direction: column;
+        background: radial-gradient(ellipse at top, #17283c, #070d16 75%);
+        color: #f5f8fc;
+        font: 1rem system-ui, sans-serif;
+      }
+
+      header {
+        padding: 1rem 1.5rem;
+        border-bottom: 1px solid #35495e;
+        background: #101c29;
+      }
+
+      h1 { margin: 0 0 0.5rem; }
+      p { margin: 0.5rem 0 0; }
+      #scoreboard {
+        display: flex;
+        align-items: baseline;
+        flex-wrap: wrap;
+        gap: 0.5rem 2rem;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .score-readout {
+        font-size: clamp(1.75rem, 5vw, 3rem);
+        font-weight: 900;
+      }
+
+      #timer {
+        font-size: 1.25rem;
+        font-weight: 700;
+        color: #c3d2e4;
+      }
+
+      #timer.is-low { color: #ff6464; }
+
+      main {
+        position: relative;
+        flex: 1;
+        min-height: var(--target-size);
+        display: grid;
+        place-items: center;
+      }
+
+      #target {
+        position: absolute;
+        width: var(--target-size);
+        height: var(--target-size);
+        padding: 0;
+        border: 0;
+        border-radius: 50%;
+        background: radial-gradient(circle closest-side,
+          var(--target-color) 0 20%, white 20% 40%,
+          var(--target-color) 40% 60%, white 60% 80%,
+          var(--target-color) 80% 100%);
+        cursor: crosshair;
+        touch-action: manipulation;
+      }
+
+      .round-button {
+        padding: 0.8rem 2rem;
+        font: inherit;
+        font-size: 1.5rem;
+        font-weight: 700;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Target Practice</h1>
+      <div id="scoreboard">
+        <div class="score-readout">Score: <span id="score"></span></div>
+        <div id="timer">Time: <span id="time"></span>s</div>
+      </div>
+      <p>Best score: <span id="best-score">—</span></p>
+      <p id="status" role="status"></p>
+    </header>
+    <main id="playfield">
+      <button id="start" class="round-button" type="button">Start</button>
+      <button id="target" type="button" aria-label="Hit target" hidden></button>
+      <button id="replay" class="round-button" type="button" hidden>Play Again</button>
+    </main>
+
+    <script>
+      // SETTINGS
+      const GAME_SECONDS = 20;
+      const TARGET_SIZE = 120;
+      const TARGET_COLOR = "red";
+      const POINTS_PER_HIT = 2;
+      const SHRINK_EVERY = 5;
+      const MISS_PENALTY = 3;
+      const BEST_SCORE_KEY = "week2-target-practice-best-score";
+
+      const playfield = document.querySelector("#playfield");
+      const target = document.querySelector("#target");
+      const start = document.querySelector("#start");
+      const replay = document.querySelector("#replay");
+      const scoreDisplay = document.querySelector("#score");
+      const bestScoreDisplay = document.querySelector("#best-score");
+      const timeDisplay = document.querySelector("#time");
+      const timerDisplay = document.querySelector("#timer");
+      const status = document.querySelector("#status");
+
+      playfield.style.setProperty("--target-color", TARGET_COLOR);
+
+      let score;
+      let bestScore = null;
+      let hits;
+      let targetSize;
+      let deadline;
+      let timer;
+      let audioContext;
+
+      try {
+        const savedScore = localStorage.getItem(BEST_SCORE_KEY);
+        if (savedScore?.trim() && Number.isFinite(Number(savedScore))) {
+          bestScore = Number(savedScore);
+          bestScoreDisplay.textContent = bestScore;
+        }
+      } catch {
+        // The game still works when browser storage is unavailable.
+      }
+
+      function saveBestScore() {
+        if (bestScore !== null && score <= bestScore) return;
+
+        bestScore = score;
+        bestScoreDisplay.textContent = bestScore;
+        try {
+          localStorage.setItem(BEST_SCORE_KEY, String(bestScore));
+        } catch {
+          // Keep the new best visible for the current session.
+        }
+      }
+
+      async function playHitSound() {
+        if (!window.AudioContext) return;
+
+        try {
+          audioContext ??= new AudioContext();
+          if (audioContext.state !== "running") await audioContext.resume();
+
+          const now = audioContext.currentTime;
+          const end = now + 0.07;
+          const oscillator = audioContext.createOscillator();
+          const gain = audioContext.createGain();
+
+          oscillator.frequency.setValueAtTime(560, now);
+          oscillator.frequency.exponentialRampToValueAtTime(170, end);
+          gain.gain.setValueAtTime(0, now);
+          gain.gain.linearRampToValueAtTime(0.2, now + 0.004);
+          gain.gain.exponentialRampToValueAtTime(0.001, end);
+
+          oscillator.connect(gain);
+          gain.connect(audioContext.destination);
+          oscillator.onended = () => {
+            oscillator.disconnect();
+            gain.disconnect();
+          };
+          oscillator.start(now);
+          oscillator.stop(end);
+        } catch {
+          // Audio is optional if the browser cannot play it.
+        }
+      }
+
+      function moveTarget() {
+        const maxX = Math.max(0, playfield.clientWidth - targetSize);
+        const maxY = Math.max(0, playfield.clientHeight - targetSize);
+        target.style.left = `${Math.random() * maxX}px`;
+        target.style.top = `${Math.random() * maxY}px`;
+      }
+
+      function resetScoreboard() {
+        score = 0;
+        hits = 0;
+        targetSize = TARGET_SIZE;
+        playfield.style.setProperty("--target-size", `${targetSize}px`);
+        scoreDisplay.textContent = score;
+        timeDisplay.textContent = GAME_SECONDS;
+        timerDisplay.classList.remove("is-low");
+      }
+
+      function startGame() {
+        resetScoreboard();
+        deadline = performance.now() + GAME_SECONDS * 1000;
+        status.textContent = "Hit the target.";
+        start.hidden = true;
+        replay.hidden = true;
+        target.hidden = false;
+        moveTarget();
+        target.focus();
+        timer = setInterval(updateTimer, 100);
+      }
+
+      function updateTimer() {
+        const secondsLeft = Math.max(0, Math.ceil((deadline - performance.now()) / 1000));
+        timeDisplay.textContent = secondsLeft;
+        timerDisplay.classList.toggle("is-low", secondsLeft <= 5);
+        if (secondsLeft === 0) {
+          clearInterval(timer);
+          saveBestScore();
+          target.hidden = true;
+          replay.hidden = false;
+          status.textContent = `Time's up! Final score: ${score}.`;
+          replay.focus();
+        }
+        return secondsLeft;
+      }
+
+      target.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" && event.repeat) event.preventDefault();
+      });
+
+      target.addEventListener("click", () => {
+        if (target.hidden || updateTimer() === 0) return;
+
+        playHitSound();
+        score += POINTS_PER_HIT;
+        scoreDisplay.textContent = score;
+        hits += 1;
+        if (hits % SHRINK_EVERY === 0) {
+          targetSize *= 0.9;
+          playfield.style.setProperty("--target-size", `${targetSize}px`);
+        }
+        moveTarget();
+      });
+
+      playfield.addEventListener("click", (event) => {
+        if (event.target !== playfield || target.hidden || updateTimer() === 0) return;
+
+        score -= MISS_PENALTY;
+        scoreDisplay.textContent = score;
+      });
+
+      start.addEventListener("click", startGame);
+      replay.addEventListener("click", startGame);
+      window.addEventListener("resize", moveTarget);
+      resetScoreboard();
+    </script>
+  </body>
+</html>

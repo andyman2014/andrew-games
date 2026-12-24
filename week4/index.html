@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Dodge</title>
+    <style>
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        display: grid;
+        place-items: center;
+        background: #0b1018;
+      }
+
+      canvas {
+        display: block;
+        width: min(800px, 100vw, calc(100dvh * 4 / 3));
+        height: auto;
+        background: #151e2b;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="game" width="800" height="600" aria-label="Dodge game"></canvas>
+    <script>
+      const SETTINGS = {
+        LIVES: 5,
+        PLAYER_SIZE: 40,
+        PLAYER_SPEED: 9,
+        PLAYER_COLOR: "lime",
+        BLOCK_SIZE: 40,
+        BLOCK_COLOR: "coral",
+        BLOCK_SPEED: 2,
+        BLOCK_SPEED_INCREASE_EVERY_MS: 10000,
+        BLOCK_SPEED_MULTIPLIER: 1.1,
+        SPAWN_EVERY_MS: 350,
+        COIN_SIZE: 24,
+        COIN_SPAWN_EVERY_MS: 1500,
+        COIN_POINTS: 10,
+        SHIELD_SECONDS: 5,
+        SHIELD_SPAWN_EVERY_MS: 12000,
+        LEVEL_EVERY: 100,
+        LEVEL_BACKGROUNDS: ["#151e2b", "#302244", "#143735", "#422536", "#3d301e"],
+      };
+
+      const canvas = document.getElementById("game");
+      const context = canvas.getContext("2d");
+      const size = SETTINGS.PLAYER_SIZE;
+      const playerY = canvas.height - size;
+      const maxPlayerX = canvas.width - size;
+      const pressedKeys = new Set();
+      const blocks = [];
+      const coins = [];
+      const shields = [];
+      const bestScoreKey = "week4-dodge-best-score";
+      let playerX;
+      let startedAt = null;
+      let nextSpawnAt;
+      let nextCoinSpawnAt;
+      let frameId;
+      let pausedAt = null;
+      let gameOver;
+      let lives;
+      let score;
+      let shieldUntil = 0;
+      let nextShieldSpawnAt;
+      let bestScore = 0;
+      let audioContext;
+
+      try {
+        const savedScore = Number(localStorage.getItem(bestScoreKey));
+        if (Number.isSafeInteger(savedScore) && savedScore > 0) {
+          bestScore = savedScore;
+        }
+      } catch {
+        // The game can still track a best score in memory if storage is unavailable.
+      }
+
+      function drawStartScreen() {
+        context.fillStyle = "white";
+        context.textAlign = "center";
+        context.font = "bold 64px system-ui, sans-serif";
+        context.fillText("DODGE", canvas.width / 2, canvas.height / 2);
+        context.font = "24px system-ui, sans-serif";
+        context.fillText("Press space to start", canvas.width / 2, canvas.height / 2 + 44);
+      }
+
+      function startGame() {
+        playerX = maxPlayerX / 2;
+        pressedKeys.clear();
+        blocks.length = 0;
+        coins.length = 0;
+        shields.length = 0;
+        shieldUntil = 0;
+        lives = SETTINGS.LIVES;
+        score = 0;
+        startedAt = performance.now();
+        nextSpawnAt = startedAt + SETTINGS.SPAWN_EVERY_MS;
+        nextCoinSpawnAt = startedAt + SETTINGS.COIN_SPAWN_EVERY_MS;
+        nextShieldSpawnAt = startedAt + SETTINGS.SHIELD_SPAWN_EVERY_MS;
+        gameOver = false;
+        frame();
+      }
+
+      function playTone(type, startTime, duration, startFrequency, endFrequency, volume) {
+        if (audioContext?.state !== "running") {
+          return;
+        }
+
+        const oscillator = audioContext.createOscillator();
+        const gain = audioContext.createGain();
+        const endTime = startTime + duration;
+        oscillator.type = type;
+        oscillator.frequency.setValueAtTime(startFrequency, startTime);
+        oscillator.frequency.exponentialRampToValueAtTime(endFrequency, endTime);
+        gain.gain.setValueAtTime(0.001, startTime);
+        gain.gain.linearRampToValueAtTime(volume, startTime + 0.005);
+        gain.gain.exponentialRampToValueAtTime(0.001, endTime);
+        oscillator.connect(gain);
+        gain.connect(audioContext.destination);
+        oscillator.start(startTime);
+        oscillator.stop(endTime);
+      }
+
+      function spawnBlock() {
+        const x = Math.random() * (canvas.width - SETTINGS.BLOCK_SIZE);
+        blocks.push({ x, y: 0 });
+      }
+
+      function touchesPlayer(item, itemSize) {
+        return item.x <= playerX + size &&
+          item.x + itemSize >= playerX &&
+          item.y <= playerY + size &&
+          item.y + itemSize >= playerY;
+      }
+
+      function endGame() {
+        gameOver = true;
+
+        if (score > bestScore) {
+          bestScore = score;
+          try {
+            localStorage.setItem(bestScoreKey, String(bestScore));
+          } catch {
+            // Keep the record in memory for this page session.
+          }
+        }
+
+        context.fillStyle = "rgba(0, 0, 0, 0.75)";
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.fillStyle = "white";
+        context.textAlign = "center";
+        context.font = "bold 48px system-ui, sans-serif";
+        context.fillText("Game over", canvas.width / 2, canvas.height / 2 - 56);
+        context.font = "24px system-ui, sans-serif";
+        context.fillText(`Score: ${score}`, canvas.width / 2, canvas.height / 2);
+        context.fillText(`Best score: ${bestScore}`, canvas.width / 2, canvas.height / 2 + 36);
+        context.fillText("Press space to play again", canvas.width / 2, canvas.height / 2 + 92);
+      }
+
+      function togglePause() {
+        const now = performance.now();
+        if (pausedAt !== null) {
+          const pauseDuration = now - pausedAt;
+          startedAt += pauseDuration;
+          nextSpawnAt += pauseDuration;
+          nextCoinSpawnAt += pauseDuration;
+          nextShieldSpawnAt += pauseDuration;
+          if (shieldUntil > 0) shieldUntil += pauseDuration;
+          pausedAt = null;
+          frameId = requestAnimationFrame(frame);
+          return;
+        }
+
+        pausedAt = now;
+        cancelAnimationFrame(frameId);
+        context.fillStyle = "rgba(0, 0, 0, 0.75)";
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.fillStyle = "white";
+        context.textAlign = "center";
+        context.font = "bold 48px system-ui, sans-serif";
+        context.fillText("Paused", canvas.width / 2, canvas.height / 2);
+        context.font = "24px system-ui, sans-serif";
+        context.fillText("Press P to resume", canvas.width / 2, canvas.height / 2 + 40);
+      }
+
+      window.addEventListener("keydown", (event) => {
+        const key = event.key.toLowerCase();
+        if (event.code === "Space" && (startedAt === null || gameOver) && !event.repeat) {
+          event.preventDefault();
+          try {
+            audioContext ??= new AudioContext();
+            audioContext.resume().catch(() => {});
+          } catch {
+            // Gameplay can continue if audio is unavailable.
+          }
+          startGame();
+          return;
+        }
+        if (startedAt === null) {
+          return;
+        }
+        if (key === "p" && !gameOver && !event.repeat) {
+          togglePause();
+        }
+        if (key === "arrowleft" || key === "arrowright" || key === "a" || key === "d") {
+          event.preventDefault();
+          pressedKeys.add(key);
+        }
+      });
+
+      window.addEventListener("keyup", (event) => pressedKeys.delete(event.key.toLowerCase()));
+      window.addEventListener("blur", () => pressedKeys.clear());
+
+      function frame() {
+        const now = performance.now();
+        const elapsedMs = now - startedAt;
+        const seconds = (elapsedMs / 1000).toFixed(1);
+        const speedIncreases = Math.floor(elapsedMs / SETTINGS.BLOCK_SPEED_INCREASE_EVERY_MS);
+        const left = pressedKeys.has("arrowleft") || pressedKeys.has("a");
+        const right = pressedKeys.has("arrowright") || pressedKeys.has("d");
+        const nextX = playerX + (Number(right) - Number(left)) * SETTINGS.PLAYER_SPEED;
+        playerX = Math.max(0, Math.min(nextX, maxPlayerX));
+
+        if (now >= nextSpawnAt) {
+          spawnBlock();
+          nextSpawnAt = now + SETTINGS.SPAWN_EVERY_MS;
+        }
+
+        if (now >= nextCoinSpawnAt) {
+          const x = Math.random() * (canvas.width - SETTINGS.COIN_SIZE);
+          coins.push({ x, y: 0 });
+          nextCoinSpawnAt = now + SETTINGS.COIN_SPAWN_EVERY_MS;
+        }
+
+        if (now >= nextShieldSpawnAt) {
+          if (Math.random() < 0.5) {
+            const x = Math.random() * (canvas.width - SETTINGS.COIN_SIZE);
+            shields.push({ x, y: 0 });
+          }
+          nextShieldSpawnAt = now + SETTINGS.SHIELD_SPAWN_EVERY_MS;
+        }
+
+        const shielded = now < shieldUntil;
+        if (blocks.some((block) => touchesPlayer(block, SETTINGS.BLOCK_SIZE)) && !shielded) {
+          lives -= 1;
+          playTone("triangle", audioContext?.currentTime, 0.18, 110, 40, 0.25);
+          blocks.length = 0;
+          nextSpawnAt = now + SETTINGS.SPAWN_EVERY_MS;
+        }
+
+        for (let index = shields.length - 1; index >= 0; index -= 1) {
+          const shield = shields[index];
+          if (touchesPlayer(shield, SETTINGS.COIN_SIZE)) {
+            shieldUntil = now + SETTINGS.SHIELD_SECONDS * 1000;
+            shields.splice(index, 1);
+          } else if (shield.y >= canvas.height) {
+            shields.splice(index, 1);
+          }
+        }
+
+        for (let index = coins.length - 1; index >= 0; index -= 1) {
+          const coin = coins[index];
+          if (touchesPlayer(coin, SETTINGS.COIN_SIZE)) {
+            score += SETTINGS.COIN_POINTS;
+            const soundTime = audioContext?.currentTime ?? 0;
+            playTone("sine", soundTime, 0.12, 784, 784, 0.12);
+            playTone("sine", soundTime + 0.06, 0.18, 1047, 1047, 0.12);
+            coins.splice(index, 1);
+          } else if (coin.y >= canvas.height) {
+            coins.splice(index, 1);
+          }
+        }
+
+        const levelIndex = Math.floor(score / SETTINGS.LEVEL_EVERY);
+        const blockSpeed = SETTINGS.BLOCK_SPEED *
+          SETTINGS.BLOCK_SPEED_MULTIPLIER ** (speedIncreases + levelIndex);
+        const backgrounds = SETTINGS.LEVEL_BACKGROUNDS;
+        context.fillStyle = backgrounds[levelIndex % backgrounds.length];
+        context.fillRect(0, 0, canvas.width, canvas.height);
+
+        const coinRadius = SETTINGS.COIN_SIZE / 2;
+        context.fillStyle = "gold";
+        for (const coin of coins) {
+          context.beginPath();
+          context.arc(coin.x + coinRadius, coin.y + coinRadius, coinRadius, 0, Math.PI * 2);
+          context.fill();
+          coin.y += blockSpeed;
+        }
+
+        context.fillStyle = "#7df9ff";
+        for (const shield of shields) {
+          context.beginPath();
+          context.arc(shield.x + coinRadius, shield.y + coinRadius, coinRadius, 0, Math.PI * 2);
+          context.fill();
+          shield.y += blockSpeed;
+        }
+
+        context.fillStyle = SETTINGS.BLOCK_COLOR;
+        for (const block of blocks) {
+          context.fillRect(block.x, block.y, SETTINGS.BLOCK_SIZE, SETTINGS.BLOCK_SIZE);
+        }
+
+        if (now < shieldUntil) {
+          context.save();
+          context.shadowColor = "#7df9ff";
+          context.shadowBlur = 24;
+          context.strokeStyle = "#a8ffff";
+          context.lineWidth = 4;
+          context.beginPath();
+          context.arc(playerX + size / 2, playerY + size / 2, size * 0.8, 0, Math.PI * 2);
+          context.stroke();
+          context.restore();
+        }
+
+        context.fillStyle = SETTINGS.PLAYER_COLOR;
+        context.fillRect(playerX, playerY, size, size);
+
+        context.fillStyle = "white";
+        context.textAlign = "center";
+        context.font = "24px system-ui, sans-serif";
+        context.fillText(`Level ${levelIndex + 1}  ·  ${seconds} s`, canvas.width / 2, 32);
+
+        context.fillStyle = "#ff737f";
+        context.textAlign = "left";
+        context.font = "24px system-ui, sans-serif";
+        context.fillText("♥".repeat(lives) + "♡".repeat(SETTINGS.LIVES - lives), 16, 32);
+
+        context.fillStyle = "gold";
+        context.textAlign = "right";
+        context.fillText(`Score: ${score}`, canvas.width - 16, 32);
+
+        if (lives === 0) {
+          endGame();
+          return;
+        }
+
+        for (const block of blocks) {
+          block.y += blockSpeed;
+        }
+        while (blocks.length > 0 && blocks[0].y >= canvas.height) {
+          blocks.shift();
+        }
+
+        frameId = requestAnimationFrame(frame);
+      }
+
+      drawStartScreen();
+    </script>
+  </body>
+</html>
